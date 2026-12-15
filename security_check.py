@@ -157,58 +157,75 @@ def check_network_and_services():
 def check_rootkit_and_malware():
     """
     Section 3: Rootkit & Malware Checks
-    
-    Runs rkhunter (rootkit hunter) and ClamAV (antivirus) to detect
-    malicious software, rootkits, and security compromises.
+
+    Runs rkhunter (rootkit hunter), Lynis (security audit), and UFW
+    to detect malicious software, rootkits, security misconfigurations,
+    and firewall status.
     """
     print_section("3. Rootkit & Malware Checks")
-    
-    # rkhunter check - scans for rootkits, malware, and system anomalies
-    # --check: perform check, --skip-keypress: don't wait for key input
-    # Rootkits are malicious software that hide deep in the system
-    print_subsection("Running rkhunter (rootkit hunter)")
+
+    # rkhunter - update signatures, establish baseline, scan, re-baseline
+    print_subsection("Running rkhunter (rootkit hunter) - Full Workflow")
     if shutil.which("rkhunter"):
-        print("Running rkhunter scan (this may take 5-15 minutes)...")
+        print("Step 1/4: Updating rkhunter signature database (--update)...")
+        run_command("sudo rkhunter --update", capture_output=False)
+
+        print("\nStep 2/4: Creating file property baseline (--propupd)...")
+        run_command("sudo rkhunter --propupd", capture_output=False)
+
+        print("\nStep 3/4: Running rootkit scan (--check --skip-keypress)...")
+        print("This may take 5-15 minutes...")
         run_command("sudo rkhunter --check --skip-keypress", capture_output=False)
         print("rkhunter check completed.")
         print("Results logged to /var/log/rkhunter.log")
-        rkhunter_result = None  # or read log file if you need it
+
+        print("\nStep 4/4: Re-creating baseline to avoid false positives (--propupd)...")
+        run_command("sudo rkhunter --propupd", capture_output=False)
+        print("Baseline updated. Future scans will compare against current file hashes.")
     else:
         print("rkhunter not installed. Install with: sudo apt install rkhunter")
-    
-    # ClamAV scan - antivirus scan of the entire filesystem
-    # Updates virus definitions first, then scans recursively
-    print_subsection("Running ClamAV antivirus scan on root (/)")
-    print("Note: This may take a while depending on system size (could be 10-30+ minutes).")
-    
-    if shutil.which("clamscan"):
-        # Update virus definitions - downloads latest virus signatures
-        # freshclam updates the ClamAV database to detect new threats
-        print("Updating ClamAV virus definitions (freshclam)...")
-        if shutil.which("freshclam"):
-            run_command("sudo freshclam --quiet", capture_output=False)
-        else:
-            print("freshclam not found; skipping definition update.")
-        
-        # Scan entire filesystem recursively
-        # -r: recursive scan, --infected: show only infected files
-        # --exclude-dir: skip virtual filesystems to avoid errors/slowdown
-        # --log: save scan results to file for later review
-        print("Starting scan (excluding /proc, /sys, /dev, /run)...")
-        scan_command = (
-            "sudo clamscan -r / "
-            "--exclude-dir=/proc "      # Virtual kernel process info
-            "--exclude-dir=/sys "       # Virtual sysfs filesystem
-            "--exclude-dir=/dev "       # Device files
-            "--exclude-dir=/run "       # Runtime data
-            "--infected "               # Show only infected files
-            "--recursive "              # Scan subdirectories
-            "--log=/tmp/clamav_scan.log"  # Save results to log file
-        )
-        run_command(scan_command, capture_output=False)
-        print("Scan completed. Check /tmp/clamav_scan.log for details.")
+
+    # Lynis audit - comprehensive security auditing tool
+    print_subsection("Running Lynis security audit (verbose mode)")
+    if shutil.which("lynis"):
+        print("Running Lynis system audit with verbose output...")
+        print("This performs comprehensive security hardening checks...")
+        run_command("sudo lynis audit system --verbose", capture_output=False)
+        print("Lynis audit completed.")
+        print("Full report available at: /var/log/lynis.log")
+        print("Report data also at: /var/log/lynis-report.dat")
     else:
-        print("ClamAV not installed. Install with: sudo apt install clamav clamav-freshclam")
+        print("Lynis not installed. Install with: sudo apt install lynis")
+        print("Or download from: https://cisofy.com/lynis/")
+
+    # UFW firewall status and blocked connections
+    print_subsection("UFW Firewall Status & Blocked Connections")
+    if shutil.which("ufw"):
+        print("Current UFW status (verbose):")
+        run_command("sudo ufw status verbose", capture_output=False)
+
+        print("\nUFW numbered rules:")
+        run_command("sudo ufw status numbered", capture_output=False)
+
+        print("\nRecent UFW blocked connections (from journalctl - last 50 entries):")
+        # UFW logs to kernel/iptables, typically visible via journalctl
+        ufw_logs = run_command("sudo journalctl -k --grep='UFW BLOCK' --since '7 days ago' | tail -50")
+        if ufw_logs:
+            print(ufw_logs)
+        else:
+            # Try alternative log locations
+            ufw_logs_alt = run_command("sudo grep 'UFW BLOCK' /var/log/syslog 2>/dev/null | tail -50")
+            if ufw_logs_alt:
+                print(ufw_logs_alt)
+            else:
+                ufw_logs_alt2 = run_command("sudo grep 'UFW BLOCK' /var/log/ufw.log 2>/dev/null | tail -50")
+                if ufw_logs_alt2:
+                    print(ufw_logs_alt2)
+                else:
+                    print("No UFW BLOCK entries found in recent logs.")
+                    print("(UFW logging may be disabled or no blocked connections recorded)")
+    else:
+        print("UFW not installed. Install with: sudo apt install ufw")
 
 
 def check_authentication_and_logs():
